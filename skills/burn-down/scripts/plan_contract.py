@@ -199,13 +199,40 @@ def validate(plan, check_sources=False):
     return errors
 
 
+def check_markdown(plan, text):
+    """Verify companion Markdown report mentions every selected ID, first_move, and has no orphan item headings."""
+    if not isinstance(plan, dict):
+        return []
+    errors = []
+    items = plan.get("items") or []
+    ids = {item["id"] for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)}
+    for ident in sorted(ids):
+        if not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(ident)}(?![A-Za-z0-9_-])", text):
+            errors.append(f"{ident}: missing from companion Markdown report")
+    prefixes = "|".join(DIMENSIONS.values())
+    heading_re = re.compile(rf"^#{{2,4}}\s+[*_`]*((?:{prefixes})-[1-9][0-9]*)(?![A-Za-z0-9_-])", re.MULTILINE)
+    for found in sorted(set(heading_re.findall(text))):
+        if found not in ids:
+            errors.append(f"{found}: Markdown item heading missing from JSON plan")
+    first = plan.get("first_move")
+    if isinstance(first, str):
+        section = re.search(r"^#{2,3}\s+First\s+move\b[^\n]*\n(.*?)(?=^#{1,3}\s|\Z)", text, re.MULTILINE | re.IGNORECASE | re.DOTALL)
+        if section and not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(first)}(?![A-Za-z0-9_-])", section.group(1)):
+            errors.append(f"first_move ({first}) missing from Markdown First move section")
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
     parser.add_argument("--check-sources", action="store_true")
+    parser.add_argument("--markdown", type=Path, help="optional companion Markdown plan to check for ID/first_move parity")
     args = parser.parse_args()
     try:
-        errors = validate(json.loads(args.plan.read_text()), args.check_sources)
+        plan = json.loads(args.plan.read_text())
+        errors = validate(plan, args.check_sources)
+        if args.markdown is not None:
+            errors.extend(check_markdown(plan, args.markdown.read_text()))
     except (OSError, ValueError) as exc:
         errors = [str(exc)]
     print(json.dumps({"valid": not errors, "errors": errors}, indent=2))

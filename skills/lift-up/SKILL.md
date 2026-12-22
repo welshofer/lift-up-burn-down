@@ -9,7 +9,7 @@ description: |
   read-only. Exclude implementation, single-file or security-only reviews, and
   requests to evaluate or edit this skill.
 metadata:
-  version: "3.2.0"
+  version: "3.3.0"
 ---
 
 # Lift-Up

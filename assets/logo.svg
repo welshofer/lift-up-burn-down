@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="liftGrad" x1="20" y1="98" x2="62" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+    <linearGradient id="burnGrad" x1="66" y1="30" x2="108" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B8A6"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <!-- Subtle rounded badge frame with ~10% outer margin -->
+  <rect x="12" y="12" width="104" height="104" rx="24" fill="#0F172A" fill-opacity="0.92" stroke="#94A3B8" stroke-opacity="0.32" stroke-width="2"/>
+  <!-- Left: Lift-Up rising chevron / audit ascent -->
+  <path d="M28 74 L46 38 L64 74" stroke="url(#liftGrad)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 42 V92" stroke="url(#liftGrad)" stroke-width="8" stroke-linecap="round"/>
+  <!-- Right: Burn-Down stepped execution waves descending into check -->
+  <path d="M74 42 H100" stroke="url(#burnGrad)" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M74 60 H94" stroke="url(#burnGrad)" stroke-width="7.5" stroke-linecap="round" opacity="0.9"/>
+  <path d="M74 78 H86" stroke="url(#burnGrad)" stroke-width="7.5" stroke-linecap="round" opacity="0.8"/>
+  <!-- Verified completion check dot/tick -->
+  <path d="M84 90 L91 97 L104 82" stroke="#34D399" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

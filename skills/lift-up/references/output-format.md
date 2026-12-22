@@ -114,10 +114,11 @@ with JSON `first_move` set to `null`). Avoid repeating full items.
 
 Recheck the baseline and dirty state, affected callers and search scope. Confirm
 the same IDs, ranks, dependencies, readiness and First move across both files.
-Validate the draft against the intended checkout before publishing.
+Validate the draft pair against the intended checkout before publishing
+(include `--markdown` to automatically verify ID and `first_move` parity):
 
 ```text
-python3 -B <lift-up>/scripts/plan_contract.py <draft.json> --check-sources
+python3 -B <lift-up>/scripts/plan_contract.py <draft.json> --check-sources --markdown <draft.md>
 ```
 
 The validator checks structure and cited source. The owner establishes behavior,

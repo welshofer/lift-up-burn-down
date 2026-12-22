@@ -24,8 +24,9 @@ jobs:
           python3 -B -c "
           import json, pathlib
           data = json.loads(pathlib.Path('plugin.json').read_text())
-          for key in ('name', 'displayName', 'version', 'description'):
+          for key in ('name', 'displayName', 'version', 'description', 'logo'):
               assert isinstance(data.get(key), str) and data[key].strip(), f'missing {key}'
+          assert pathlib.Path(data['logo']).is_file(), f'missing logo file: {data[\"logo\"]}'
           print('plugin.json valid:', data['name'], data['version'])
           "
       - name: Run skill unit and parity tests

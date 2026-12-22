@@ -106,6 +106,28 @@ def verify_baseline_dirty(root, baseline_dirty):
             raise Denied("unrelated user work modified: " + name)
 
 
+TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs"}
+
+
+def is_exempt_from_source_churn(name):
+    """Exclude docs and test files across ecosystems from production source-line churn."""
+    path = Path(name)
+    if name.lower().endswith(".md"):
+        return True
+    parts = [p.lower() for p in path.parts]
+    for parent in parts[:-1]:
+        if parent in TEST_DIRS or parent.endswith(("tests", "uitests")):
+            return True
+    stem = path.stem.lower()
+    if stem == "conftest" or stem.startswith("test_"):
+        return True
+    if stem.endswith(("_test", "_tests", "_spec", ".test", ".spec", ".e2e")):
+        return True
+    if re.search(r"[A-Za-z0-9](?:Tests|UITests|Test|Spec)$", path.stem):
+        return True
+    return False
+
+
 def changes(item):
     root = Path(item["worktree"])
     baseline_dirty = item.get("baseline_dirty") or {}
@@ -120,7 +142,7 @@ def changes(item):
     total = 0
     for name in set(changed) & scoped:
         path = inside(root, name)
-        if name.lower().endswith(".md") or any(p.lower() in {"tests", "test", "__tests__"} for p in Path(name).parts):
+        if is_exempt_from_source_churn(name):
             continue
         # Count source churn, not the total size of pre-existing files.
         stat = git(root, "diff", "--numstat", item["start_commit"], "--", name)
@@ -950,9 +972,76 @@ def run_command(state_path, ident, check, argv, timeout=300, edit=False):
     return code if not interrupted else 124
 
 
+def render_report(state):
+    """Render a deterministic Markdown checkpoint/closeout manifest from the ledger."""
+    remaining = max(0, int(state["deadline"] - time.time()))
+    items = state["items"]
+    counts = {}
+    for item in items.values():
+        counts[item["status"]] = counts.get(item["status"], 0) + 1
+    summary = ", ".join(f"{k}: {counts[k]}" for k in sorted(counts))
+    lines = [
+        f"## Burn-Down Manifest (`{state['status']}`)",
+        "",
+        f"- **Run ID:** `{state['run_id']}` · **Delivery:** `{state.get('delivery', 'pr')}` · **Mode:** `{state.get('mode', 'bounded')}`",
+        f"- **Repository:** `{state['repository']}` · **Baseline:** `{state['baseline']}`",
+        f"- **Remaining budget:** `{remaining}s` · **Counts:** {summary}",
+        "",
+        "| ID | Readiness | Status | Tier | Executors | Review | Reworks | Delivery / Notes | Digest |",
+        "|---|---|---|---|---|---|---:|---|---|",
+    ]
+    first = state.get("first_move")
+    ordered = sorted(items, key=lambda k: (k != first, items[k]["priority"], k))
+    landed, unresolved, amended = [], [], []
+    for ident in ordered:
+        item = items[ident]
+        tier = (item.get("routing") or {}).get("tier", "—")
+        executors = ", ".join(item.get("executors") or []) or "—"
+        if item.get("review"):
+            review = f"independent (`{item['review'].get('model', 'unknown')}`)"
+        elif item.get("local_advisory"):
+            review = f"advisory (`{item['local_advisory'].get('reviewer', 'unknown')}`)"
+        else:
+            review = "—"
+        delivery = item.get("delivery") or {}
+        if delivery.get("url"):
+            outcome = f"{delivery.get('state', item['status'])} ({delivery['url']})"
+        elif item.get("commit"):
+            outcome = f"{item['status']} (`{item['commit'][:12]}`)"
+        elif item.get("reason"):
+            outcome = item["reason"].replace("|", "\\|").replace("\n", " ")
+        else:
+            outcome = "—"
+        short_digest = f"`{item['validated_digest'][:12]}`" if item.get("validated_digest") else "—"
+        lines.append(
+            f"| {ident} | {item['readiness']} | {item['status']} | {tier} | {executors} "
+            f"| {review} | {item.get('reworks', 0)} | {outcome} | {short_digest} |"
+        )
+        if item["status"] in ("local", "integrated", "pr-open", "merged"):
+            landed.append(f"`{ident}` (`{item['commit'][:12]}`)" if item.get("commit") else f"`{ident}`")
+        else:
+            detail = f" — {item['reason']}" if item.get("reason") else ""
+            unresolved.append(f"`{ident}` ({item['readiness']} / {item['status']}){detail}")
+        for entry in item.get("scope_amendments") or []:
+            amended.append(f"`{ident}` +{', '.join(entry['added'])} ({entry['reason']})")
+    head = None
+    try:
+        head = git(state["repository"], "rev-parse", "HEAD")
+    except (Denied, OSError, subprocess.SubprocessError):
+        pass
+    lines.extend(["", "### Follow-up `/lift-up` handoff", ""])
+    lines.append(f"- **Current checkout HEAD:** `{head}`" if head else "- **Current checkout HEAD:** unavailable")
+    lines.append("- **Landed IDs:** " + (", ".join(landed) if landed else "none"))
+    lines.append("- **Remaining / unresolved:** " + ("; ".join(unresolved) if unresolved else "none"))
+    if amended:
+        lines.append("- **Audited scope amendments:** " + "; ".join(amended))
+    lines.append("- **Out-of-scope observations:** *(owner: list any unrelated leads noted without editing)*")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "status", "check", "claim", "reject", "advance", "rebase", "executor", "recover", "abandon",
+    parser.add_argument("action", choices=["init", "status", "report", "check", "claim", "reject", "advance", "rebase", "executor", "recover", "abandon",
                                          "amend-scope", "record-edit",
                                          "checkpoint", "finish", "stop", "resume", "credits", "run", "edit"])
     parser.add_argument("--state", type=Path, required=True)
@@ -997,6 +1086,12 @@ def main():
                        args.delivery, args.approve_item, args.max_writers, args.allow_unrelated_dirty)
         elif args.action in {"run", "edit"}:
             return run_command(args.state, args.item, args.check_name, argv, args.timeout, args.action == "edit")
+        elif args.action == "report":
+            state = json.loads(Path(args.state).read_text())
+            if not isinstance(state, dict) or state.get("schema_version") != 1 or not isinstance(state.get("items"), dict):
+                raise Denied("expected a v1 run ledger")
+            print(render_report(state), end="")
+            return 0
         elif args.action == "recover":
             recover_command(args.state, args.item)
         else:

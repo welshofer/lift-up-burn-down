@@ -182,8 +182,8 @@ class TestSkillParityAndInteroperability(unittest.TestCase):
                 "items": {},
             }))
             guard = (SCRIPTS / "run_guard.py").resolve()
-            # Allows Antigravity run_command with python3 -B including v3.2 actions
-            for action in ("status", "amend-scope", "record-edit"):
+            # Allows Antigravity run_command with python3 -B including v3.2/v3.3 actions
+            for action in ("status", "report", "amend-scope", "record-edit"):
                 allowed = pre_tool_use.decide(
                     {"toolName": "run_command", "toolArgs": {"CommandLine": f"python3 -B {guard} {action} --state {state}"}},
                     str(state),
@@ -266,6 +266,77 @@ class TestSkillParityAndInteroperability(unittest.TestCase):
             )
             self.assertEqual(bad.returncode, 1)
             self.assertFalse(json.loads(bad.stdout)["valid"])
+
+    def test_plan_contract_markdown_consistency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            plan = {
+                "schema_version": 1,
+                "repository": {"root": str(home), "baseline": "a" * 40},
+                "first_move": "STAB-1",
+                "items": [{
+                    "id": "STAB-1", "dimension": "Stability", "title": "Validate x",
+                    "kind": "defect", "readiness": "ready", "priority": 1,
+                    "do": "Reject None", "why": "Prevent crash", "effort": "S", "impact": "M",
+                    "write_scope": ["mod.py"], "depends_on": [], "shared_resources": [],
+                    "preserve": ["Valid values unchanged"], "non_goals": ["Rewrite API"],
+                    "acceptance": [{
+                        "given": "None input", "when": "check(None) runs",
+                        "then": "Raises ValueError", "verification": "Unit test",
+                        "negative_control": "Returns None today",
+                    }],
+                    "evidence": {
+                        "path": "mod.py", "symbol": "check", "start_line": 1, "end_line": 1,
+                        "quote": "return x", "claim": "Unchecked", "source_sha256": "b" * 64,
+                    },
+                }],
+            }
+            plan_path = home / "plan.json"
+            plan_path.write_text(json.dumps(plan))
+            md_path = home / "plan.md"
+
+            # Valid matching Markdown
+            md_path.write_text("# Plan\n\n### STAB-1. Validate x\n\n## First move\n\n**STAB-1** comes first.\n")
+            ok = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "plan_contract.py", plan_path, "--markdown", md_path],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(json.loads(ok.stdout)["valid"])
+
+            # Missing JSON ID in Markdown
+            md_path.write_text("# Plan\n\n## First move\n\nNone.\n")
+            miss = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "plan_contract.py", plan_path, "--markdown", md_path],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(miss.returncode, 1)
+            errs = json.loads(miss.stdout)["errors"]
+            self.assertTrue(any("missing from companion Markdown" in e for e in errs))
+            self.assertTrue(any("first_move (STAB-1) missing" in e for e in errs))
+
+            # Orphan Markdown item heading not present in JSON
+            md_path.write_text("# Plan\n\n### STAB-1. Validate x\n\n### FUNC-9. Orphan item\n\n## First move\n\n**STAB-1**.\n")
+            orphan = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "plan_contract.py", plan_path, "--markdown", md_path],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(orphan.returncode, 1)
+            self.assertTrue(any("FUNC-9" in e for e in json.loads(orphan.stdout)["errors"]))
+
+    def test_plugin_manifest_and_logo_asset(self):
+        plugin_root = BURN_DOWN.parents[1]
+        manifest = plugin_root / "plugin.json"
+        if not manifest.is_file():
+            self.skipTest("not running inside plugin bundle")
+        data = json.loads(manifest.read_text())
+        version = data["version"]
+        logo = plugin_root / data["logo"]
+        self.assertTrue(logo.is_file(), f"missing logo asset: {logo}")
+        self.assertIn("<svg", logo.read_text())
+        for skill_dir in (BURN_DOWN, LIFT_UP):
+            if skill_dir.is_dir():
+                text = (skill_dir / "SKILL.md").read_text()
+                self.assertIn(f'version: "{version}"', text)
 
 
 if __name__ == "__main__":

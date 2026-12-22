@@ -420,3 +420,80 @@ class RunGuard(unittest.TestCase):
                          "verdict": "approve", "artifact": str(report)},
         }))
         self.call("advance", "--item", C, "--stage", "local", "--proof", bad_proof, code=2)
+
+    def test_test_file_churn_exemptions_across_ecosystems(self):
+        exempt = [
+            "README.md", "docs/guide.md", "tests/foo.py", "src/__tests__/bar.ts",
+            "ios/MeekerTests/Agenda.swift", "ios/MeekerUITests/Projects.swift",
+            "apple/Sources/MacAgentTests.swift", "src/Panel.test.tsx",
+            "src/auth.spec.ts", "e2e/login.e2e.ts", "pkg/store_test.go",
+            "src/parser_test.rs", "test_guard.py", "conftest.py",
+            "src/OrderTest.java", "src/ParserSpec.kt",
+        ]
+        for name in exempt:
+            with self.subTest(exempt=name):
+                self.assertTrue(run_guard.is_exempt_from_source_churn(name))
+        production = [
+            "STAB-1.py", "src/contest.py", "src/latest.ts",
+            "src/attestation.swift", "src/manifest.json", "src/inspector.tsx",
+        ]
+        for name in production:
+            with self.subTest(production=name):
+                self.assertFalse(run_guard.is_exempt_from_source_churn(name))
+
+        # End-to-end churn limit check: 20 lines in colocated tests pass limit=5, 10 lines in contest.py fail
+        self.start("--delivery", "local", "--source-line-limit", "5")
+        self.claim(A)
+        self.call("amend-scope", "--item", A,
+                  "--add-path", "src/Panel.test.tsx",
+                  "--add-path", "ios/AppTests/AppTests.swift",
+                  "--add-path", "pkg/store_test.go",
+                  "--add-path", "src/contest.py",
+                  "--reason", "Add multi-ecosystem test files", "--authorization", "Owner")
+        for rel in ("src/Panel.test.tsx", "ios/AppTests/AppTests.swift", "pkg/store_test.go"):
+            target = self.repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("\n".join(f"// line {i}" for i in range(20)) + "\n")
+        self.call("record-edit", "--item", A, "--summary", "Write thorough tests")
+        # Now exceed source-line limit in production file src/contest.py
+        (self.repo / "src/contest.py").write_text("\n".join(f"x = {i}" for i in range(10)) + "\n")
+        self.call("check", "--item", A, code=2)
+
+    def test_report_renders_accurate_markdown_manifest_and_handoff(self):
+        self.start("--delivery", "local", "--approve-item", A, "--approve-item", C)
+        self.call("claim", "--item", A, "--model", "Gemini Helium (High)")
+        self.call("amend-scope", "--item", A, "--add-path", "coupled.txt",
+                  "--reason", "Coupled resource", "--authorization", "Owner")
+        (self.repo / f"{A}.py").write_text("fixed\n")
+        (self.repo / "coupled.txt").write_text("ok\n")
+        self.call("record-edit", "--item", A, "--summary", "Fix A and coupled resource")
+        self.wrapped("run", f"assert open('{A}.py').read() == 'fixed\\n'")
+        digest = self.advance("validated")["items"][A]["validated_digest"]
+        report_file = self.home / "advisory.md"
+        report_file.write_text("Fresh advisory review")
+        self.git("add", f"{A}.py", "coupled.txt")
+        self.git("commit", "-qm", "Land A")
+        commit = self.git("rev-parse", "HEAD")
+        self.advance("local", {
+            "commit": commit,
+            "advisory": {"digest": digest, "reviewer": "Gemini Neon (High)",
+                         "limitations": "local advisory", "verdict": "approve",
+                         "artifact": str(report_file)},
+        })
+        before_bytes = self.state.read_bytes()
+        result = subprocess.run(
+            [sys.executable, "-B", GUARD, "report", "--state", self.state],
+            cwd=self.repo, env=self.env, capture_output=True, text=True, check=True, timeout=12,
+        )
+        # report must be strictly read-only
+        self.assertEqual(self.state.read_bytes(), before_bytes)
+        md = result.stdout
+        self.assertIn("## Burn-Down Manifest (`active`)", md)
+        self.assertIn(commit[:12], md)
+        self.assertIn(digest[:12], md)
+        self.assertIn("Gemini Helium (High)", md)
+        self.assertIn("advisory (`Gemini Neon (High)`)", md)
+        self.assertIn("### Follow-up `/lift-up` handoff", md)
+        self.assertIn(f"`{A}` (`{commit[:12]}`)", md)
+        self.assertIn(f"`{C}` (ready / planned)", md)
+        self.assertIn("coupled.txt", md)

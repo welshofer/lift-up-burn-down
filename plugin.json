@@ -1,7 +1,8 @@
 {
   "name": "lift-up-burn-down",
   "displayName": "Lift-Up & Burn-Down",
-  "version": "3.2.0",
+  "version": "3.3.0",
+  "logo": "assets/logo.svg",
   "description": "Source-grounded product auditing (/lift-up) and wave-planned, guard-verified implementation (/burn-down), optimized for Gemini Carbon, Neon, and Helium.",
   "author": {
     "name": "welshofer",
