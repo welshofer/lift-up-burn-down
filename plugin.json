@@ -1,0 +1,17 @@
+{
+  "name": "lift-up-burn-down",
+  "displayName": "Lift-Up & Burn-Down",
+  "version": "3.1.0",
+  "description": "Source-grounded product auditing (/lift-up) and wave-planned, guard-verified implementation (/burn-down), optimized for Gemini Carbon, Neon, and Helium.",
+  "author": {
+    "name": "welshofer",
+    "url": "https://github.com/welshofer"
+  },
+  "homepage": "https://github.com/welshofer/lift-up-burn-down",
+  "repository": "https://github.com/welshofer/lift-up-burn-down",
+  "suggestedPrompts": [
+    "/lift-up Audit this repository across all seven product lenses and produce a validated improvement plan",
+    "/burn-down Implement the approved ready items from the latest lift-up plan with behavioral checks",
+    "/lift-up Review the primary user journey and identify the highest-leverage first move"
+  ]
+}

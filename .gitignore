@@ -1,0 +1,23 @@
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local secrets & runtime state (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.lock
+checkpoint-*.json
+*.complete.json
+*.stdout
+*.stderr
