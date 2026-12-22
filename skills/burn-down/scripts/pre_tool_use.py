@@ -16,7 +16,7 @@ READ_TOOLS = {
     "list_dir", "find_by_name", "glob", "rg", "grep", "grep_search", "search",
     "read_bash", "list_resources", "read_resource",
 }
-CONTROL_ACTIONS = {"init", "status", "check", "claim", "reject", "advance",
+CONTROL_ACTIONS = {"init", "status", "check", "claim", "reject", "advance", "amend-scope", "record-edit",
                    "checkpoint", "finish", "stop", "resume", "credits", "run", "edit", "rebase", "executor", "recover", "abandon"}
 
 

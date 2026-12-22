@@ -11,7 +11,7 @@ from pathlib import Path
 
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
-from plan_contract import validate
+from plan_contract import relative_path, validate
 
 
 # Integrated work satisfies prerequisites. An unresolved owner may still hold WIP.
@@ -19,11 +19,35 @@ INTEGRATED = {"integrated", "pr-open", "merged", "local"}
 UNRESOLVED = {"implementing", "validated", "reviewed", "blocked", "cancelled"}
 
 
+def valid_amended_scope(original, record):
+    recorded = record.get("write_scope")
+    if recorded == original:
+        return True
+    if not isinstance(original, list) or not isinstance(recorded, list):
+        return False
+    amendments = record.get("scope_amendments")
+    if not isinstance(amendments, list) or not amendments:
+        return False
+    expected = list(original)
+    for entry in amendments:
+        if (not isinstance(entry, dict)
+                or not isinstance(entry.get("reason"), str) or not entry["reason"].strip()
+                or not isinstance(entry.get("authorization"), str) or not entry["authorization"].strip()
+                or not isinstance(entry.get("added"), list) or not entry["added"]
+                or any(not relative_path(p) for p in entry["added"])):
+            return False
+        for path in entry["added"]:
+            if path not in expected:
+                expected.append(path)
+    return recorded == expected
+
+
 def read_statuses(path, plan_bytes, plan, ledger):
     items = {item["id"]: item for item in plan["items"]}
     ready = {key for key, item in items.items() if item["readiness"] == "ready"}
     if ledger is None:
-        return {key: "planned" if key in ready else "deferred" for key in items}
+        return ({key: "planned" if key in ready else "deferred" for key in items},
+                {key: list(item.get("write_scope", [])) for key, item in items.items()})
 
     if not isinstance(ledger, dict) or ledger.get("schema_version") != 1 or ledger.get("status") != "active":
         raise ValueError("expected an active v1 ledger")
@@ -45,28 +69,31 @@ def read_statuses(path, plan_bytes, plan, ledger):
 
     complete = {"local"} if delivery == "local" else INTEGRATED - {"local"}
     allowed = complete | UNRESOLVED | {"planned", "deferred"}
-    statuses = {}
+    statuses, scopes = {}, {}
     for key, item in items.items():
         record = ledger["items"][key]
-        # Original ledgers lack a plan hash. Evidence and failure reasons may
-        # legitimately change after the owner rebases or rejects an item.
-        if not isinstance(record, dict) or any(
-            record.get(field) != item.get(field)
-            for field in (set(item) | {"shared_resources"}) - {"evidence", "reason"}
-        ):
+        # Original ledgers lack a plan hash. Evidence, failure reasons and audited
+        # scope_amendments may legitimately change after rebase, rejection or amend-scope.
+        if (not isinstance(record, dict)
+                or not valid_amended_scope(item.get("write_scope"), record)
+                or any(
+                    record.get(field) != item.get(field)
+                    for field in (set(item) | {"shared_resources"}) - {"evidence", "reason", "write_scope"}
+                )):
             raise ValueError(f"ledger contract differs for {key}")
         status = record["status"]
         if status not in allowed or (key not in approved and status != "deferred"):
             raise ValueError(f"inconsistent ledger status for {key}")
         statuses[key] = status
-    return statuses
+        scopes[key] = list(record.get("write_scope", []))
+    return statuses, scopes
 
 
 def folded(name):
     return unicodedata.normalize("NFC", name.casefold())
 
 
-def preview(plan, statuses, selection, workers):
+def preview(plan, statuses, selection, workers, scopes=None):
     items = {item["id"]: item for item in plan["items"]}
     if workers < 1:
         raise ValueError("workers must be positive")
@@ -88,7 +115,8 @@ def preview(plan, statuses, selection, workers):
     done = {key for key, status in statuses.items() if status in INTEGRATED}
     busy = {key for key, status in statuses.items() if status in UNRESOLVED}
     participants = pending + sorted(busy)
-    paths = {k: {folded(Path(p).as_posix()) for p in items[k]["write_scope"]} for k in participants}
+    effective_scopes = scopes if scopes is not None else {k: items[k]["write_scope"] for k in participants}
+    paths = {k: {folded(Path(p).as_posix()) for p in effective_scopes[k]} for k in participants}
     resources = {k: {folded(r.strip()) for r in items[k].get("shared_resources", [])} for k in participants}
     conflicts, neighbors = [], {k: set() for k in participants}
     for a, b in combinations(participants, 2):
@@ -146,11 +174,11 @@ def main():
         ledger = json.loads(args.state.read_bytes()) if args.state else None
         if args.state and not isinstance(ledger, dict):
             raise ValueError("expected a ledger")
-        statuses = read_statuses(args.plan, data, plan, ledger)
+        statuses, scopes = read_statuses(args.plan, data, plan, ledger)
         width = (ledger or {}).get("max_writers", args.workers)
         if type(width) is not int or width < 1:
             raise ValueError("invalid writer limit")
-        result = preview(plan, statuses, args.item, min(width, args.workers))
+        result = preview(plan, statuses, args.item, min(width, args.workers), scopes=scopes)
         first = ledger.get("first_move") if ledger else None
         if first and statuses[first] == "planned" and args.item and first not in args.item:
             for wave in result["waves"]:

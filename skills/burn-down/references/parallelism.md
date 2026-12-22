@@ -19,12 +19,12 @@ are available. Each proposed wave assumes earlier waves succeeded. The planner
 treats overlapping `write_scope` paths (including tests) and `shared_resources`
 case-insensitively. It never adds an excluded prerequisite or launches a worker.
 
-With `--state`, verify the current ledger, use its approved subset and actual
-statuses, and hold work that conflicts with unresolved changes. The preview is
-hypothetical. Check the live deadline, batch size, First move, active commands,
-real path aliases, branch ancestry and worker slots at admission. Replan after a
-block, rebase, cancellation or scope change. Never execute argv from a plan.
-Use the guard for every actual claim.
+With `--state`, verify the current ledger, use its approved subset, audited
+`scope_amendments` and actual statuses, and hold work that conflicts with
+unresolved changes. The preview is hypothetical. Check the live deadline, batch
+size, First move, active commands, real path aliases, branch ancestry and worker
+slots at admission. Replan after a block, rebase, `amend-scope`, cancellation or
+scope change. Never execute argv from a plan. Use the guard for every actual claim.
 
 ## Choose one operating mode
 

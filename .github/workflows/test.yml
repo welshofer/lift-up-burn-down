@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Validate plugin.json manifest
+        run: |
+          python3 -B -c "
+          import json, pathlib
+          data = json.loads(pathlib.Path('plugin.json').read_text())
+          for key in ('name', 'displayName', 'version', 'description'):
+              assert isinstance(data.get(key), str) and data[key].strip(), f'missing {key}'
+          print('plugin.json valid:', data['name'], data['version'])
+          "
+      - name: Run skill unit and parity tests
+        run: python3 -B -m unittest discover -s skills/burn-down/tests -v

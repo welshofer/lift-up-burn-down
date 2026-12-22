@@ -312,3 +312,111 @@ class RunGuard(unittest.TestCase):
         state = self.call("resume","--item",A,"--authorization","Fixture renewed","--minutes","1")
         self.assertEqual(state["items"][A]["reworks"],1)
         self.assertEqual(state["items"][A]["status"],"implementing")
+
+    def test_amend_scope_audited_and_guarded(self):
+        self.start("--delivery", "local")
+        self.claim()
+        # Fail one check to verify amend-scope never resets reworks
+        self.wrapped("run", "raise SystemExit(1)", code=1)
+        # Missing reason/auth, traversal, or already-in-scope paths are rejected
+        self.call("amend-scope", "--item", A, "--add-path", "extra.py", code=2)
+        self.call("amend-scope", "--item", A, "--add-path", "../escape.py",
+                  "--reason", "Bad", "--authorization", "Owner", code=2)
+        self.call("amend-scope", "--item", A, "--add-path", A + ".py",
+                  "--reason", "Dup", "--authorization", "Owner", code=2)
+        # Valid audited scope amendment lets us touch extra.py and preserves reworks
+        state = self.call("amend-scope", "--item", A, "--add-path", "extra.py",
+                          "--reason", "Coupled manifest update", "--authorization", "Owner approved")
+        self.assertEqual(state["items"][A]["write_scope"], [A + ".py", "extra.py"])
+        self.assertEqual(state["items"][A]["reworks"], 1)
+        self.assertEqual(state["items"][A]["scope_amendments"][-1]["added"], ["extra.py"])
+        (self.repo / f"{A}.py").write_text("updated\n")
+        (self.repo / "extra.py").write_text("coupled = True\n")
+        self.call("record-edit", "--item", A, "--summary", "Update source and coupled manifest")
+        self.wrapped("run", f"assert open('{A}.py').read() == 'updated\\n'")
+        self.advance("validated")
+        # Cannot amend scope after validation
+        self.call("amend-scope", "--item", A, "--add-path", "later.py",
+                  "--reason", "Too late", "--authorization", "Owner", code=2)
+
+    def test_record_edit_native_receipts_and_scope_checks(self):
+        self.start("--delivery", "local")
+        self.claim()
+        # Reject empty summary
+        self.call("record-edit", "--item", A, code=2)
+        # Native file edit recorded with distinct before/after digests
+        (self.repo / f"{A}.py").write_text("native edit\n")
+        state = self.call("record-edit", "--item", A, "--summary", "Fix via native editor")
+        receipt = state["items"][A]["receipts"][-1]
+        self.assertTrue(receipt["edit"])
+        self.assertTrue(receipt["native"])
+        self.assertEqual(receipt["summary"], "Fix via native editor")
+        self.assertNotEqual(receipt["before"], receipt["after"])
+        # Out-of-scope native file edit is rejected by record-edit
+        (self.repo / "rogue.py").write_text("oops\n")
+        self.call("record-edit", "--item", A, "--summary", "Should fail", code=2)
+        (self.repo / "rogue.py").unlink()
+        self.wrapped("run", f"assert open('{A}.py').read() == 'native edit\\n'")
+        self.advance("validated")
+        # Cannot record-edit after validation
+        self.call("record-edit", "--item", A, "--summary", "Post-validation", code=2)
+
+    def test_allow_unrelated_dirty_protects_wip_in_local_mode(self):
+        # Rejected in PR delivery mode
+        self.start("--allow-unrelated-dirty", code=2)
+        # Prepare pre-existing unrelated modified tracked file + untracked file
+        (self.repo / "wip.txt").write_text("initial\n")
+        self.git("add", "wip.txt")
+        self.git("commit", "-qm", "Add wip")
+        (self.repo / "wip.txt").write_text("user local wip\n")
+        (self.repo / "notes.tmp").write_text("scratch\n")
+
+        self.start("--delivery", "local", "--allow-unrelated-dirty", "--approve-item", A, "--approve-item", C)
+        # Dirty file overlapping write_scope still blocks claim
+        (self.repo / f"{C}.py").write_text("dirty overlap\n")
+        self.claim(C, code=2)
+        self.git("checkout", "--", f"{C}.py")
+
+        # Claim A cleanly while unrelated wip.txt and notes.tmp exist
+        state = self.claim(A)
+        self.assertEqual(set(state["items"][A]["baseline_dirty"]), {"wip.txt", "notes.tmp"})
+
+        # Mutating unrelated user WIP is detected and denied
+        (self.repo / "wip.txt").write_text("tampered\n")
+        self.call("check", "--item", A, code=2)
+        (self.repo / "wip.txt").write_text("user local wip\n")
+
+        # Native edit on A + validation + scoped local commit succeeds with WIP intact
+        (self.repo / f"{A}.py").write_text("clean fix\n")
+        self.call("record-edit", "--item", A, "--summary", "Apply bounded fix")
+        self.wrapped("run", f"assert open('{A}.py').read() == 'clean fix\\n'")
+        digest = self.advance("validated")["items"][A]["validated_digest"]
+        report = self.home / "review-wip.md"
+        report.write_text("Advisory review with unrelated WIP preserved")
+
+        # Committing ONLY A.py succeeds
+        self.git("commit", "-qm", "Fix A only", "--", f"{A}.py")
+        commit = self.git("rev-parse", "HEAD")
+        final = self.advance("local", {
+            "commit": commit,
+            "advisory": {"digest": digest, "reviewer": "owner", "limitations": "self-review",
+                         "verdict": "approve", "artifact": str(report)},
+        })
+        self.assertEqual(final["items"][A]["status"], "local")
+        self.assertEqual((self.repo / "wip.txt").read_text(), "user local wip\n")
+        self.assertEqual((self.repo / "notes.tmp").read_text(), "scratch\n")
+
+        # Verify accidentally committing unrelated WIP on C is denied
+        self.claim(C)
+        (self.repo / f"{C}.py").write_text("fix c\n")
+        self.call("record-edit", "--item", C, "--summary", "Apply fix C")
+        self.wrapped("run", f"assert open('{C}.py').read() == 'fix c\\n'", key=C)
+        digest_c = self.call("advance", "--item", C, "--stage", "validated")["items"][C]["validated_digest"]
+        self.git("commit", "-qam", "Oops swept wip.txt too")
+        bad_proof = self.home / "bad-local.json"
+        bad_proof.write_text(json.dumps({
+            "commit": self.git("rev-parse", "HEAD"),
+            "advisory": {"digest": digest_c, "reviewer": "owner", "limitations": "self-review",
+                         "verdict": "approve", "artifact": str(report)},
+        }))
+        self.call("advance", "--item", C, "--stage", "local", "--proof", bad_proof, code=2)

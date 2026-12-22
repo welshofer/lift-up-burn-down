@@ -182,12 +182,13 @@ class TestSkillParityAndInteroperability(unittest.TestCase):
                 "items": {},
             }))
             guard = (SCRIPTS / "run_guard.py").resolve()
-            # Allows Antigravity run_command with python3 -B
-            allowed = pre_tool_use.decide(
-                {"toolName": "run_command", "toolArgs": {"CommandLine": f"python3 -B {guard} status --state {state}"}},
-                str(state),
-            )
-            self.assertEqual(allowed, {})
+            # Allows Antigravity run_command with python3 -B including v3.2 actions
+            for action in ("status", "amend-scope", "record-edit"):
+                allowed = pre_tool_use.decide(
+                    {"toolName": "run_command", "toolArgs": {"CommandLine": f"python3 -B {guard} {action} --state {state}"}},
+                    str(state),
+                )
+                self.assertEqual(allowed, {})
             # Blocks shell metacharacters even on run_command
             blocked_meta = pre_tool_use.decide(
                 {"toolName": "run_command", "toolArgs": {"CommandLine": f"python3 -B {guard} status --state {state}; rm -rf /"}},
@@ -200,6 +201,71 @@ class TestSkillParityAndInteroperability(unittest.TestCase):
             # Denies write tools without a sole implementation claim
             denied_write = pre_tool_use.decide({"toolName": "edit_file", "toolArgs": {}}, str(state))
             self.assertEqual(denied_write.get("permissionDecision"), "deny")
+
+    def test_capture_evidence_optional_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            repo = home / "repo"
+            repo.mkdir()
+            (repo / "mod.py").write_text("def check(x):\n    return x\n")
+            ev_path = home / "ev-no-search.json"
+            cap = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "capture_evidence.py",
+                 "--root", repo, "--source", "mod.py", "--start", "1", "--end", "2",
+                 "--symbol", "check", "--claim", "Direct span proof without grep",
+                 "--output", ev_path],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertNotIn("search_exit", json.loads(cap.stdout))
+            evidence = json.loads(ev_path.read_text())
+            self.assertNotIn("search", evidence)
+
+            # Reject mismatched --pattern without --search
+            bad_cap = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "capture_evidence.py",
+                 "--root", repo, "--source", "mod.py", "--start", "1", "--end", "2",
+                 "--symbol", "check", "--claim", "Missing search files",
+                 "--pattern", "check", "--output", home / "bad.json"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad_cap.returncode, 2)
+
+            plan = {
+                "schema_version": 1,
+                "repository": {"root": str(repo), "baseline": "a" * 40},
+                "first_move": "STAB-1",
+                "items": [{
+                    "id": "STAB-1", "dimension": "Stability", "title": "Validate x",
+                    "kind": "defect", "readiness": "ready", "priority": 1,
+                    "do": "Reject None", "why": "Prevent crash", "effort": "S", "impact": "M",
+                    "write_scope": ["mod.py"], "depends_on": [], "shared_resources": [],
+                    "preserve": ["Valid values unchanged"], "non_goals": ["Rewrite API"],
+                    "routing": {"tier": "fast", "reason": "Single-file guard"},
+                    "acceptance": [{
+                        "given": "None input", "when": "check(None) runs",
+                        "then": "Raises ValueError", "verification": "Unit test",
+                        "negative_control": "Returns None today",
+                    }],
+                    "evidence": evidence,
+                }],
+            }
+            plan_path = home / "plan.json"
+            plan_path.write_text(json.dumps(plan))
+            ok = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "plan_contract.py", plan_path, "--check-sources"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(json.loads(ok.stdout)["valid"])
+
+            # Still reject malformed search when explicitly supplied
+            plan["items"][0]["evidence"]["search"] = {"exit_code": 2}
+            plan_path.write_text(json.dumps(plan))
+            bad = subprocess.run(
+                [sys.executable, "-B", SCRIPTS / "plan_contract.py", plan_path, "--check-sources"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(bad.returncode, 1)
+            self.assertFalse(json.loads(bad.stdout)["valid"])
 
 
 if __name__ == "__main__":

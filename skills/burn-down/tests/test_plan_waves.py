@@ -145,6 +145,20 @@ class TestPlanWaves(unittest.TestCase):
         state["items"][B]["write_scope"] = ["other.py"]
         self.invoke(state=state, invalid=True)
 
+    def test_audited_scope_amendments_accepted_and_conflict_checked(self):
+        state = self.ledger(**{A: "implementing"})
+        state["items"][A]["write_scope"] = [A + ".py", C + ".py"]
+        state["items"][A]["scope_amendments"] = [{
+            "at": 1.0, "added": [C + ".py"],
+            "reason": "Coupled generated file", "authorization": "Owner approved",
+        }]
+        result = self.invoke(state=state)
+        self.assertEqual(result["waves"], [])
+        self.assertIn(A, result["blocked"][C])
+        # Tampered amendment without authorization must be rejected
+        state["items"][A]["scope_amendments"][0]["authorization"] = ""
+        self.invoke(state=state, invalid=True)
+
     def test_invalid_state_has_no_waves(self):
         for field, value in (("plan", "/other"), ("plan_sha256", "0" * 64), ("repository", "/other"),
                              ("status", "stopped"), ("items", {}), ("approved_items", [B])):

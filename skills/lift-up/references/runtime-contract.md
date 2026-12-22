@@ -73,11 +73,13 @@ the same budget. Fall back to owner work where useful.
 
 ## Clock, unattended operation and recovery
 
-Use a single deadline across agents, retries and resumes. Default to 20 minutes
-including closeout. Check elapsed time at phase boundaries, before dispatch
-and at the 10-minute checkpoint. For shorter runs checkpoint near halfway.
-Reserve the final portion for verification, writing and validation. Stop taking
-new leads early enough to finish. Never claim a hard limit from instructions.
+Use a single budget across agents, retries and resumes. Bound progress primarily
+by agreed journeys, assistant slots and the per-lens cap, paired with an advisory
+20-minute ceiling including closeout (adjust when auditing huge repos or slow
+tool surfaces). Check elapsed time at phase boundaries, before dispatch and at
+the 10-minute checkpoint. For shorter runs checkpoint near halfway. Reserve the
+final portion for verification, writing and validation. Stop taking new leads
+early enough to finish. Never claim a hard limit from instructions.
 
 During supervised work use the host's available controls, disclose advisory
 timing and continue without routine confirmation. For a request to work without

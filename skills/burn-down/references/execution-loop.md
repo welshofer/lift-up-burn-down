@@ -8,11 +8,15 @@ Inspect neighboring flows and preserve the user's original content and choices.
 1. Reconcile the source, current workspace, scope and remaining time. Establish
    a failing case or safe negative control before editing. For a new capability
    describe what is unreachable and how the user will reach it.
-2. Claim once. Check before each side effect. Use the guard's `edit` command
-   for intentional file mutations. Use `run` for stable checks. A check that
-   changes scoped sources is invalid. On failure inspect the receipt first.
-   A failed command is already charged. A failed manual check or review uses
-   `reject` once. Fixing the issue yourself consumes the same allowance.
+2. Claim once. Check before each side effect. For native editing tools
+   (`edit_file`/`write_file`), run `check` before and `record-edit --summary ...`
+   immediately after; use `edit -- <argv>` for shell-driven edits, and use
+   owner-authorized `amend-scope` if a genuinely coupled file (such as a project
+   manifest or lockfile) was missed in `write_scope`. Use `run` for stable
+   checks. A check that changes scoped sources is invalid. On failure inspect
+   the receipt first. A failed command is already charged. A failed manual check
+   or review uses `reject` once. Fixing the issue yourself consumes the same
+   allowance.
 3. Test the changed path, failure and recovery. Keep meaningful assertions.
    A red build, green mock or missing platform is never a successful feature
    check. Record unavailable checks and remaining exposure.

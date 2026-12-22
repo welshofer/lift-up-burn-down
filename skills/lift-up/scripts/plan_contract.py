@@ -122,14 +122,15 @@ def validate(plan, check_sources=False):
             errors.append(f"{label}: invalid evidence range")
         if not re.fullmatch(r"[0-9a-f]{64}", str(evidence.get("source_sha256", ""))):
             errors.append(f"{label}: evidence needs a source SHA-256")
-        search = evidence.get("search", {})
-        if (not isinstance(search, dict) or type(search.get("exit_code")) is not int
-                or search.get("exit_code") not in (0, 1)
-                or not isinstance(search.get("argv"), list) or not search["argv"]
-                or not all(isinstance(x, str) for x in search["argv"])
-                or not isinstance(search.get("stdout"), str)
-                or not isinstance(search.get("stderr"), str)):
-            errors.append(f"{label}: successful search evidence with exit/stdout/stderr is required")
+        if "search" in evidence and evidence["search"] is not None:
+            search = evidence["search"]
+            if (not isinstance(search, dict) or type(search.get("exit_code")) is not int
+                    or search.get("exit_code") not in (0, 1)
+                    or not isinstance(search.get("argv"), list) or not search["argv"]
+                    or not all(isinstance(x, str) for x in search["argv"])
+                    or not isinstance(search.get("stdout"), str)
+                    or not isinstance(search.get("stderr"), str)):
+                errors.append(f"{label}: search evidence, when provided, needs exit/argv/stdout/stderr")
         if readiness == "ready":
             for field in ("write_scope", "preserve", "non_goals"):
                 values = item.get(field)

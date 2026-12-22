@@ -13,10 +13,12 @@ Document the user-visible consequence and where the inference ends. A location
 alone does not establish the behavior. Inspect existing visual evidence only
 when authorized. Avoid capturing sensitive output in the first place.
 
-For each selected item, including deferred work, capture the exact span, file
-SHA-256 and a relevant search with argv, exit code, stdout and stderr. Use
-explicit repository-relative search files and a fresh output path outside the
-checkout. The helper performs a read-only grep and rejects drift during capture.
+For each selected item, including deferred work, capture the exact span and
+file SHA-256 with `capture_evidence.py` to a fresh output path outside the
+checkout. Add `--pattern` and explicit repository-relative `--search` files
+when the claim relies on call-site enumeration or proving absence across
+specific files; omit them when the source span alone establishes the behavior
+(saving audit budget). The helper stays read-only and rejects drift during capture.
 
 ```text
 python3 -B <lift-up>/scripts/capture_evidence.py --help

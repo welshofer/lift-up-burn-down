@@ -18,7 +18,7 @@ import time
 import unicodedata
 import uuid
 
-from plan_contract import check_source, inside, validate
+from plan_contract import check_source, inside, relative_path, validate
 
 STAGES = ["planned", "implementing", "validated", "reviewed", "integrated", "pr-open", "merged"]
 TERMINAL = {"blocked", "deferred", "cancelled", "merged", "local"}
@@ -60,15 +60,65 @@ def digest(item, *, root=None, commit=None):
     return hashlib.sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest()
 
 
+def folded_path(name):
+    return unicodedata.normalize("NFC", Path(name).as_posix().casefold())
+
+
+def dirty_paths(root):
+    result = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain=v1", "-z", "-uall"],
+        capture_output=True, timeout=15,
+    )
+    if result.returncode:
+        raise Denied(result.stderr.decode("utf-8", "replace").strip() or "git status failed")
+    tokens = result.stdout.split(b"\x00")
+    paths = []
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if not entry:
+            continue
+        status = entry[:2].decode("ascii", "replace")
+        path = entry[3:].decode("utf-8", "surrogateescape")
+        paths.append(path)
+        if (status[0] in ("R", "C") or status[1] in ("R", "C")) and i < len(tokens) and tokens[i]:
+            paths.append(tokens[i].decode("utf-8", "surrogateescape"))
+            i += 1
+    return sorted(set(paths))
+
+
+def snapshot_path(root, name):
+    path = inside(root, name)
+    worktree_hash = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    idx = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--stage", "--", ":(literal)" + name],
+        capture_output=True, text=True, timeout=15,
+    )
+    if idx.returncode:
+        raise Denied(idx.stderr.strip() or "git ls-files failed")
+    return {"worktree": worktree_hash, "index": idx.stdout.strip() or None}
+
+
+def verify_baseline_dirty(root, baseline_dirty):
+    for name, expected in (baseline_dirty or {}).items():
+        if snapshot_path(root, name) != expected:
+            raise Denied("unrelated user work modified: " + name)
+
+
 def changes(item):
     root = Path(item["worktree"])
+    baseline_dirty = item.get("baseline_dirty") or {}
+    verify_baseline_dirty(root, baseline_dirty)
     changed = git(root, "diff", "--name-only", item["start_commit"]).splitlines()
+    changed += git(root, "diff", "--cached", "--name-only").splitlines()
     changed += git(root, "ls-files", "--others", "--exclude-standard").splitlines()
-    outside = sorted(set(changed) - set(item["write_scope"]))
+    scoped = set(item["write_scope"])
+    outside = sorted(set(changed) - scoped - set(baseline_dirty))
     if outside:
         raise Denied("write scope exceeded: " + ", ".join(outside))
     total = 0
-    for name in set(changed):
+    for name in set(changed) & scoped:
         path = inside(root, name)
         if name.lower().endswith(".md") or any(p.lower() in {"tests", "test", "__tests__"} for p in Path(name).parts):
             continue
@@ -214,7 +264,8 @@ def locked(path, timeout=0):
 def initialize(plan_path, state_path, authorization, minutes=60, item_minutes=30,
                batch_size=3, max_reworks=2, source_line_limit=800,
                checkpoint_minutes=10, required_checks=None, mode="bounded",
-               capabilities=None, credit_limit=None, delivery="pr", approved_items=None, max_writers=1):
+               capabilities=None, credit_limit=None, delivery="pr", approved_items=None,
+               max_writers=1, allow_unrelated_dirty=False):
     raw_plan = Path(plan_path).read_bytes()
     plan = json.loads(raw_plan)
     errors = validate(plan, check_sources=True)
@@ -254,6 +305,8 @@ def initialize(plan_path, state_path, authorization, minutes=60, item_minutes=30
         if (mode != "unattended" or delivery != "pr" or not isinstance(isolation, dict)
                 or isolation.get("verified") is not True or not isolation.get("evidence")):
             raise Denied("parallel writers require isolated workers and separate integration")
+    if allow_unrelated_dirty and (delivery != "local" or max_writers != 1):
+        raise Denied("allow_unrelated_dirty requires single-writer local delivery")
     if mode == "unattended":
         for feature in ("tool_gate", "agent_cancellation", "workspace_permissions", "protected_ledger"):
             entry = capabilities.get(feature, {})
@@ -277,6 +330,7 @@ def initialize(plan_path, state_path, authorization, minutes=60, item_minutes=30
         "required_checks": checks,
         "first_move": plan["first_move"] if plan["first_move"] in approved else None,
         "active_command": None, "active_commands": {}, "max_writers": max_writers,
+        "allow_unrelated_dirty": bool(allow_unrelated_dirty),
         "events": [], "delivery": delivery,
         "plan_sha256": hashlib.sha256(raw_plan).hexdigest(), "approved_items": sorted(approved),
         "items": {
@@ -320,17 +374,29 @@ def claim(state, ident, executor, worktree):
         raise Denied("worktree belongs to a different repository")
     if state.get("baseline"):
         git(worktree, "merge-base", "--is-ancestor", state["baseline"], "HEAD")
-    if git(worktree, "status", "--porcelain"):
-        raise Denied("worktree is dirty; preserve user work before claiming")
+    dirty = dirty_paths(Path(worktree))
+    baseline_dirty = {}
+    if dirty:
+        if not state.get("allow_unrelated_dirty"):
+            raise Denied("worktree is dirty; preserve user work before claiming")
+        if state.get("delivery") != "local" or state.get("max_writers", 1) > 1:
+            raise Denied("unrelated dirty worktrees require single-writer local delivery")
+        scoped_folded = {folded_path(name) for name in item["write_scope"]}
+        overlap = [name for name in dirty if folded_path(name) in scoped_folded]
+        if overlap:
+            raise Denied("worktree has dirty files overlapping write_scope: " + ", ".join(overlap))
+        baseline_dirty = {name: snapshot_path(Path(worktree), name) for name in dirty}
     if state.get("delivery") == "local" and worktree != state["repository"]:
         raise Denied("local checkpoints use the designated checkout")
     source = inside(Path(worktree), item["evidence"]["path"]).read_bytes()
     if hashlib.sha256(source).hexdigest() != item["evidence"]["source_sha256"]:
         raise Denied("source drift; owner must rebase the behavior contract before claiming")
     item.update(status="implementing", worktree=worktree, start_commit=git(worktree, "rev-parse", "HEAD"),
-                started_at=time.time(), executors=[executor])
+                started_at=time.time(), executors=[executor], baseline_dirty=baseline_dirty)
+    item["last_digest"] = digest(item)
     state["batch_items"].append(ident)
-    event(state, "claimed", item=ident, executor=executor, worktree=worktree)
+    event(state, "claimed", item=ident, executor=executor, worktree=worktree,
+          baseline_dirty_count=len(baseline_dirty))
 
 
 def reject(state, ident, reason, kind):
@@ -425,6 +491,84 @@ def model_key(value):
     return key
 
 
+def amend_scope(state, ident, add_paths, reason, authorization):
+    """Owner-audited write_scope extension; never resets reworks or drops existing scope."""
+    gate(state, ident, check_scope=False)
+    item = state["items"][ident]
+    if ident in running(state):
+        raise Denied("wait for the active command receipt before amending scope")
+    if item["status"] not in ("planned", "implementing"):
+        raise Denied("scope can only be amended for planned or implementing items")
+    if not add_paths or not reason.strip() or not authorization.strip():
+        raise Denied("amend-scope needs --add-path, --reason and --authorization")
+    root = Path(item.get("worktree") or state["repository"])
+    cleaned = []
+    for raw in add_paths:
+        if not relative_path(raw):
+            raise Denied("amend-scope path must be an exact repository-relative path: " + str(raw))
+        inside(root, raw)
+        if raw not in cleaned:
+            cleaned.append(raw)
+    new_paths = [p for p in cleaned if p not in item["write_scope"]]
+    if not new_paths:
+        raise Denied("all requested paths are already in write_scope")
+    baseline_folded = {folded_path(name) for name in (item.get("baseline_dirty") or {})}
+    dirty_hit = [p for p in new_paths if folded_path(p) in baseline_folded]
+    if dirty_hit:
+        raise Denied("cannot amend write_scope with pre-existing dirty user files: " + ", ".join(dirty_hit))
+    if state.get("max_writers", 1) > 1:
+        added_folded = {folded_path(p) for p in new_paths}
+        busy = running(state)
+        for key, other in state["items"].items():
+            if key == ident or not other.get("worktree"):
+                continue
+            if other["status"] not in ("implementing", "validated", "reviewed", "cancelled", "blocked") and key not in busy:
+                continue
+            other_folded = {folded_path(p) for p in other["write_scope"]}
+            if added_folded & other_folded:
+                raise Denied("amended write_scope conflicts with " + key)
+    item["write_scope"].extend(new_paths)
+    amendment = {"at": time.time(), "added": new_paths, "reason": reason.strip(),
+                 "authorization": authorization.strip()}
+    item.setdefault("scope_amendments", []).append(amendment)
+    item.pop("validated_digest", None)
+    item["review"] = None
+    if item.get("worktree"):
+        if changes(item) > state["source_line_limit"]:
+            raise Denied("source diff budget exceeded after scope amendment")
+        item["last_digest"] = digest(item)
+    event(state, "scope-amended", item=ident, added=new_paths,
+          reason=amendment["reason"], authorization=amendment["authorization"])
+
+
+def record_edit(state, ident, summary):
+    """Record a native-tool edit receipt with before/after digests and scope checks."""
+    gate(state, ident)
+    item = state["items"][ident]
+    if ident in running(state):
+        raise Denied("wait for the active command receipt before recording a native edit")
+    if item["status"] != "implementing":
+        raise Denied("record-edit requires an active implementation claim")
+    if not isinstance(summary, str) or not summary.strip():
+        raise Denied("record-edit requires a concise --summary of the change")
+    before = item.get("last_digest")
+    if before is None:
+        before = digest(item, commit=item["start_commit"])
+    after = digest(item)
+    receipt = {
+        "token": str(uuid.uuid4()), "check": "edit", "argv": [],
+        "exit_code": 0, "digest": None, "edit": True, "native": True,
+        "summary": summary.strip(), "before": before, "after": after,
+        "stdout": None, "stderr": None, "interrupted": None,
+    }
+    item["receipts"].append(receipt)
+    item["last_digest"] = after
+    if before != after:
+        item.pop("validated_digest", None)
+        item["review"] = None
+    event(state, "native-edit", item=ident, **receipt)
+
+
 def accept_local(state, ident, item, proof):
     """Seal one verified local commit without promoting it to a mergeable state."""
     if state.get("delivery") != "local" or item["status"] not in ("validated", "reviewed"):
@@ -434,11 +578,15 @@ def accept_local(state, ident, item, proof):
     root = state["repository"]
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40,64}", commit):
         raise Denied("local delivery needs a full commit ID")
+    baseline_dirty = item.get("baseline_dirty") or {}
+    verify_baseline_dirty(Path(root), baseline_dirty)
+    remaining_dirty = set(dirty_paths(Path(root)))
     if (commit == item["start_commit"] or git(root, "rev-parse", "HEAD") != commit
-            or git(root, "status", "--porcelain")):
+            or remaining_dirty != set(baseline_dirty)):
         raise Denied("expected a new local commit and clean checkout")
     git(root, "merge-base", "--is-ancestor", item["start_commit"], commit)
-    if (not git(root, "diff", "--name-only", item["start_commit"], commit)
+    committed = set(git(root, "diff", "--name-only", item["start_commit"], commit).splitlines())
+    if (not committed or not committed.issubset(set(item["write_scope"]))
             or item.get("validated_digest") != current or digest(item, root=root, commit=commit) != current):
         raise Denied("local changes must match the validated file contents")
     if item["status"] == "validated":
@@ -611,6 +759,8 @@ def settle_command(state, completion):
     reserve(state, ident, None)
     item = state["items"][ident]
     item["receipts"].append(receipt)
+    if receipt.get("after") is not None:
+        item["last_digest"] = receipt["after"]
     event(state, "command", item=ident, **receipt)
     interruption = receipt["interrupted"]
     if interruption in ("run deadline", "credit budget", "scope violation"):
@@ -803,6 +953,7 @@ def run_command(state_path, ident, check, argv, timeout=300, edit=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["init", "status", "check", "claim", "reject", "advance", "rebase", "executor", "recover", "abandon",
+                                         "amend-scope", "record-edit",
                                          "checkpoint", "finish", "stop", "resume", "credits", "run", "edit"])
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--plan", type=Path)
@@ -821,6 +972,9 @@ def main():
     parser.add_argument("--required-check", action="append")
     parser.add_argument("--approve-item", action="append")
     parser.add_argument("--delivery", choices=["pr", "local"], default="pr")
+    parser.add_argument("--allow-unrelated-dirty", action="store_true")
+    parser.add_argument("--add-path", action="append")
+    parser.add_argument("--summary", default="")
     parser.add_argument("--mode", choices=["bounded", "unattended"], default="bounded")
     parser.add_argument("--capabilities", type=Path)
     parser.add_argument("--credit-limit", type=float)
@@ -840,7 +994,7 @@ def main():
             initialize(args.plan, args.state, args.authorization, args.minutes, args.item_minutes,
                        args.batch_size, args.max_reworks, args.source_line_limit, args.checkpoint_minutes,
                        args.required_check, args.mode, capabilities, args.credit_limit,
-                       args.delivery, args.approve_item, args.max_writers)
+                       args.delivery, args.approve_item, args.max_writers, args.allow_unrelated_dirty)
         elif args.action in {"run", "edit"}:
             return run_command(args.state, args.item, args.check_name, argv, args.timeout, args.action == "edit")
         elif args.action == "recover":
@@ -886,6 +1040,10 @@ def main():
                     event(state, "rebased", item=args.item, old_source=old,
                           new_source=evidence["source_sha256"], reason=args.reason,
                           authorization=args.authorization)
+                elif args.action == "amend-scope":
+                    amend_scope(state, args.item, args.add_path or [], args.reason, args.authorization)
+                elif args.action == "record-edit":
+                    record_edit(state, args.item, args.summary)
                 elif args.action == "stop":
                     stop(state, args.reason or "user requested stop")
                 elif args.action == "abandon":

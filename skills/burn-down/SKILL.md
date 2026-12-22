@@ -7,7 +7,7 @@ description: |
   or a request to implement an existing roadmap. Exclude a new audit, editing this
   skill, and unapproved research or design decisions.
 metadata:
-  version: "3.1.0"
+  version: "3.2.0"
 ---
 
 # Burn-Down
@@ -17,7 +17,8 @@ works. The active session owns every decision about scope, quality and delivery.
 Burn-Down is the execution half of the `/lift-up` -> `/burn-down` workflow:
 consume `/lift-up`'s validated scope, waves and routing hints directly instead
 of re-auditing, and hand residual or out-of-scope observations back cleanly for
-the next `/lift-up`.
+the next `/lift-up`. For a trivial 1–2 file fix without a plan, edit and test
+directly instead of initializing a full Burn-Down ledger.
 
 ## Bind work and authority
 
@@ -52,9 +53,14 @@ the next `/lift-up`.
 
 Read [run controls](references/run-controls.md) before any mutation. Initialize
 one guard ledger per run outside the repository. Bind the chosen IDs, delivery,
-checks and limits. Default to 60 minutes total, 30 per item, three per batch,
-two failed rounds and 800 changed source lines per item, checkpoints every
-ten minutes. Respect tighter limits. Never extend a budget without authority.
+checks and limits. Bound progress primarily by approved items, batches (default
+3 per batch) and rework/churn limits (2 failed rounds, 800 changed non-test
+source lines per item), alongside advisory wall-clock budgets (default 60
+minutes total, 30 per item, 10-minute checkpoints; adjust for heavy native
+toolchains like Xcode/Swift). For single-writer local delivery in a checkout
+with unrelated WIP, pass `--allow-unrelated-dirty` only when authorized so
+unrelated user files stay SHA-256 protected and excluded from commits. Respect
+tighter limits. Never extend a budget without authority.
 
 Start with First move when included, then prerequisites and global priority.
 Run the [wave planner and swarm rules](references/parallelism.md) before
@@ -70,8 +76,12 @@ investigation and review.
 
 Follow the [acceptance loop](references/execution-loop.md) for each item.
 
-- Claim before editing. Check admission before and after each side effect. Use
-  `edit` for intentional source mutations and `run` for checks. Protect user
+- Claim before editing. Check admission before and after each side effect. For
+  native editing tools (`edit_file`/`write_file`), run `check` before editing
+  and `record-edit --summary ...` immediately afterward; for shell-based edits,
+  use `edit -- <argv>`. Use `run` for checks. If a genuinely coupled file (such
+  as a generated project file or lockfile) was missed in `write_scope`, use
+  owner-authorized `amend-scope` instead of abandoning the ledger. Protect user
   changes. Do not start speculative refactors or replace a requested feature
   with an approximation. Record unrelated out-of-scope issues for a future
   `/lift-up` instead of widening scope.

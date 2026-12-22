@@ -27,15 +27,21 @@ returning. If the passage location is unknown, investigate feasibility first.
 Use the following questions as prompts. Consider all seven, including when one
 is inapplicable or has no supported finding. Combine symptoms with a shared
 cause. Mention cross-cutting benefits and tradeoffs under the primary lens.
+When a defect straddles lenses, pick one primary lens without agonizing:
+crashes/hangs/corrupted UI state -> **Stability**; lost/duplicated work or
+broken interruption recovery -> **Reliability**; missing/broken capability ->
+**Functionality**; discoverability, keyboard/a11y or error guidance -> **Usability**.
 
 ## Performance
 
 Where is time lost before first useful content, during an interaction or under
 load? Trace work triggered by a representative action through rendering, I/O
 and repeated processing. Check cancellation, caching and stale results before
-proposing new caches. Distinguish a provable count of repeated operations from
-a timing hypothesis. Propose a fixture, device or workload, comparison method
-and acceptable result. Protect memory use, correctness and responsiveness.
+proposing new caches. Inspect any existing authorized benchmarks, Lighthouse
+reports or profiler traces in the repo alongside source. Distinguish a provable
+count of repeated operations from a timing hypothesis. Propose a fixture, device
+or workload, comparison method and acceptable result. Protect memory use,
+correctness and responsiveness.
 
 ## Functionality
 
@@ -90,11 +96,12 @@ and its basis. Examine hierarchy, spacing, typography, tone, artwork, transition
 and feedback across real states. Favor an improvement with a clear purpose,
 such as keeping the active timer visually stable as its digits change.
 
-Use authorized existing renders to support visual claims. Code can establish
-which styles and transitions are requested. Without a render, describe the
-visual result as a hypothesis and propose the comparison needed. Evaluate
-alternatives in the same state, size and appearance, including contrast and
-reduced motion where relevant. Preserve identity and accessibility.
+Use authorized existing renders—or user-supplied/explicitly authorized live
+preview captures—to support visual claims. Code can establish which styles and
+transitions are requested. Without a render, describe the visual result as a
+hypothesis and propose the comparison needed. Evaluate alternatives in the same
+state, size and appearance, including contrast and reduced motion where
+relevant. Preserve identity and accessibility.
 
 ## Platform cues
 

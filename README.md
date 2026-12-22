@@ -1,5 +1,7 @@
 # Lift-Up & Burn-Down
 
+[![Tests](https://github.com/welshofer/lift-up-burn-down/actions/workflows/test.yml/badge.svg)](https://github.com/welshofer/lift-up-burn-down/actions/workflows/test.yml)
+
 Two complementary, contract-linked agent skills packaged as an Antigravity plugin (and portable to Codex or any Agent Skills host):
 
 - **`/lift-up`** — Read-only, source-grounded product audit across seven lenses (*Performance, Functionality, Stability, Reliability, Security, Usability, Attractiveness / Sexiness*). Emits a concise Markdown report paired with a validated **JSON v1 handoff** shaped for parallel execution.
@@ -19,9 +21,9 @@ flowchart LR
     D -->|"Follow-up /lift-up seeds\n(new baseline, landed IDs, unresolved/out-of-scope leads)"| A
 ```
 
-1. **Zero re-auditing on handoff:** `/lift-up` captures exact SHA-256 source spans (`capture_evidence.py`), validates structure and source correspondence (`plan_contract.py --check-sources`), sizes `ready` items to fit `/burn-down`'s default 800-line non-test source guard, avoids unnecessary `write_scope` collisions, uses normalized non-path `shared_resources` keys (`fixture:`, `sim:`, `schema:`, `build:`, `surface:`), and summarizes observed build/test/lint gates (explicitly labeled as unverified data for `/burn-down` to confirm).
-2. **Tier-aware wave planning:** `/burn-down`'s `plan_waves.py` computes conflict-free parallel waves across `depends_on`, `write_scope`, and `shared_resources` while exposing each item's `routing` tier (`frontier`, `strong`, `fast`) so the coordinator can match workers and keep a distinct reviewer model free.
-3. **Self-contained evidence rebasing:** Both skills ship byte-identical copies of `plan_contract.py` and `capture_evidence.py`. When a landed predecessor shifts line numbers on a downstream item, `/burn-down` recaptures fresh evidence and runs `run_guard.py rebase` without resetting rework budgets or widening scope.
+1. **Zero re-auditing on handoff:** `/lift-up` captures exact SHA-256 source spans (`capture_evidence.py`, with `--pattern`/`--search` optional when the span alone proves the defect), validates structure and source correspondence (`plan_contract.py --check-sources`), sizes `ready` items to fit `/burn-down`'s default 800-line non-test source guard, avoids unnecessary `write_scope` collisions, uses normalized non-path `shared_resources` keys (`fixture:`, `sim:`, `schema:`, `build:`, `surface:`), and summarizes observed build/test/lint gates (explicitly labeled as unverified data for `/burn-down` to confirm).
+2. **Tier-aware wave planning:** `/burn-down`'s `plan_waves.py` computes conflict-free parallel waves across `depends_on`, `write_scope` (including audited `scope_amendments`), and `shared_resources` while exposing each item's `routing` tier (`frontier`, `strong`, `fast`) so the coordinator can match workers and keep a distinct reviewer model free.
+3. **Ergonomic, tamper-resistant guardrails:** `run_guard.py` supports native agent editors (`record-edit`), audited coupled-file extensions (`amend-scope` without restarting the ledger), SHA-256-protected unrelated WIP tolerance in local checkouts (`--allow-unrelated-dirty`), and mid-run evidence rebasing (`capture_evidence.py` + `rebase`).
 4. **Closed-loop reverse handoff:** `/burn-down` never widens scope to fix unrelated bugs it notices along the way. Instead, it writes a **Follow-up `/lift-up` handoff** into its closeout manifest (new baseline commit, landed IDs, unresolved `needs-design`/`deferred`/`blocked` items, and out-of-scope leads). The next `/lift-up` reads that manifest first so it won't re-file fixed work.
 
 ---
@@ -97,12 +99,13 @@ Or scope to specific IDs / delivery target (e.g., local commits vs. PRs). `/burn
 
 ```text
 lift-up-burn-down/
+├── .github/workflows/test.yml               # CI for tests, plugin.json & cross-skill parity
 ├── plugin.json                              # Antigravity plugin manifest
 ├── README.md
 ├── LICENSE                                  # Apache-2.0
 └── skills/
     ├── lift-up/
-    │   ├── SKILL.md                         # /lift-up workflow (v3.1.0)
+    │   ├── SKILL.md                         # /lift-up workflow (v3.2.0)
     │   ├── references/
     │   │   ├── dimensions.md                # Journeys & seven lenses
     │   │   ├── models.md                    # Shared Gemini/multi-host catalog (byte-identical)
@@ -114,7 +117,7 @@ lift-up-burn-down/
     │       ├── capture_evidence.py          # Read-only span + grep SHA-256 capture
     │       └── plan_contract.py             # JSON v1 + source drift validator
     └── burn-down/
-        ├── SKILL.md                         # /burn-down workflow (v3.1.0)
+        ├── SKILL.md                         # /burn-down workflow (v3.2.0)
         ├── references/
         │   ├── deploy-safety.md             # Publication, merge & release guardrails
         │   ├── execution-loop.md            # Behavioral acceptance & reverse handoff
